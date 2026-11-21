@@ -57,7 +57,9 @@ def tap_element_right_side(driver, element):
 def perform_unfollow(driver, friend_element):
     """
     Performs the unfollow flow by clicking the X button.
+    Returns True if the confirmation ('Yes') button was tapped, False otherwise.
     """
+    yes_tapped = False
     try:
         # 1. Tap the X button on the right side of the row
         tap_element_right_side(driver, friend_element)
@@ -77,6 +79,7 @@ def perform_unfollow(driver, friend_element):
             )
             print("Clicking confirmation ('Yes')...")
             confirm_btn.click()
+            yes_tapped = True
             random_delay(0.5, 1.3)
         except TimeoutException:
             print("No confirmation prompt appeared (or timed out). Moving on!")
@@ -88,6 +91,47 @@ def perform_unfollow(driver, friend_element):
         # If it fails, press back just in case a weird menu opened
         driver.press_keycode(4) # Android back button
         random_delay(1.0, 2.0)
+    
+    return yes_tapped
+
+def reopen_manage_accounts(driver):
+    """
+    Navigates back to the previous page (page1.xml), clicks 'Manage accounts I follow',
+    lands on page2.xml, clicks the 'Edit' option, and prepares for unfollowing.
+    """
+    print("Performing task: pressing Back to return to previous page (page1)...")
+    driver.press_keycode(4)  # Android back button
+    random_delay(2.0, 3.5)
+
+    print("Locating 'Manage accounts I follow' on page1...")
+    manage_xpath = "//*[@text='Manage accounts I follow']"
+    try:
+        manage_btn = WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((AppiumBy.XPATH, manage_xpath))
+        )
+        manage_btn.click()
+    except TimeoutException:
+        print("Not found immediately, scrolling down to locate 'Manage accounts I follow'...")
+        manage_btn = driver.find_element(
+            AppiumBy.ANDROID_UIAUTOMATOR,
+            'new UiScrollable(new UiSelector().scrollable(true)).scrollIntoView(new UiSelector().text("Manage accounts I follow"))'
+        )
+        manage_btn.click()
+
+    print("Successfully clicked 'Manage accounts I follow'. Waiting for page2 (Following) to load...")
+    random_delay(2.0, 3.5)
+
+    # Click the "Edit" option on page2
+    print("Locating and clicking 'Edit' option on Following page...")
+    try:
+        edit_btn = WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable((AppiumBy.XPATH, "//*[@text='Edit']"))
+        )
+        edit_btn.click()
+        print("Successfully clicked 'Edit' button.")
+        random_delay(0.5, 2.0)
+    except TimeoutException:
+        print("Could not find 'Edit' button or already in edit mode.")
 
 if __name__ == '__main__':
     driver = None
@@ -98,6 +142,16 @@ if __name__ == '__main__':
         # Give the app some time to load initially
         print("Waiting for app to load...")
         random_delay(2.0, 4.0)
+
+        # Check if 'Edit' button is visible initially on page2
+        try:
+            edit_buttons = driver.find_elements(AppiumBy.XPATH, "//*[@text='Edit']")
+            if edit_buttons:
+                print("Found 'Edit' button on initial screen, clicking it...")
+                edit_buttons[0].click()
+                random_delay(1.5, 2.5)
+        except Exception as e:
+            print(f"Error checking initial 'Edit' button: {e}")
         
         # Find all visible friends in the list
         print("Scanning for friends in the list...")
@@ -109,11 +163,11 @@ if __name__ == '__main__':
         
         print(f"Found {len(friends)} friends on screen.")
         
-        # Loop for unfollowing multiple people (limit to 3 for testing)
-        num_to_unfollow = min(3, len(friends)) 
+        # Loop for unfollowing accounts with batch refreshing after 100 "Yes" taps
+        yes_taps_count = 0
+        BATCH_THRESHOLD = 50
+
         while True:
-            # print(f"\n--- Unfollowing person {i+1} of {num_to_unfollow} ---")
-            
             # Note: After unfollowing, the list might shift, so we re-fetch the elements
             current_friends = driver.find_elements(AppiumBy.XPATH, friend_xpath)
             if not current_friends:
@@ -123,8 +177,25 @@ if __name__ == '__main__':
             # We always take the first element in the list because the previous one was removed
             friend_to_remove = current_friends[0] 
             
-            perform_unfollow(driver, friend_to_remove)
-            
+            yes_tapped = perform_unfollow(driver, friend_to_remove)
+            if yes_tapped:
+                yes_taps_count += 1
+                print(f"'Yes' tapped! Count: {yes_taps_count}/{BATCH_THRESHOLD}")
+
+            # After 100 "Yes" taps, hit back, re-enter "Manage accounts I follow", and click "Edit"
+            if yes_taps_count >= BATCH_THRESHOLD:
+                print(f"Reached {BATCH_THRESHOLD} 'Yes' taps! Triggering refresh task...")
+                reopen_manage_accounts(driver)
+                yes_taps_count = 0  # Reset batch counter
+
+                # Wait for the friends list to reappear after clicking Edit
+                try:
+                    WebDriverWait(driver, 10).until(
+                        EC.presence_of_all_elements_located((AppiumBy.XPATH, friend_xpath))
+                    )
+                except TimeoutException:
+                    print("Timed out waiting for friend list to reload after reopening.")
+
             # Delay between different unfollow actions to look natural
             random_delay(1.0, 3.0)
             
